@@ -425,28 +425,19 @@ class FamilyTree {
       link.siblingIds = siblingIds;
     });
 
-    const rowCursors = new Map();
+    const usedUnions = new Set(this.units.flatMap((unit) => unit.marriages.map((marriage) => marriage.unionId)));
+    this.links.forEach((link) => usedUnions.add(link.unionId));
+    let nextLeft = this.cards.reduce((right, card) => Math.max(right, card.x + card.w), -Infinity) + LAYOUT.SIB_GAP;
     siblingGroups.forEach(({ link, siblingIds }) => {
-      const siblingRowCards = this.cards.filter((card) => card.y === link.childTop);
-      const rowMinX = Math.min(...siblingRowCards.map((card) => card.x));
-      let nextX = rowCursors.has(link.childTop)
-        ? rowCursors.get(link.childTop)
-        : rowMinX - LAYOUT.SIB_GAP - LAYOUT.NODE_W;
       if (this.collapsedUnions.has(link.unionId)) return;
       link.siblingCards = siblingIds.map((personId) => {
-        const card = {
-          personId,
-          x: nextX,
-          y: link.childTop,
-          w: LAYOUT.NODE_W,
-          h: LAYOUT.NODE_H
-        };
-        nextX -= LAYOUT.NODE_W + LAYOUT.SIB_GAP;
-        this.cards.push(card);
-        known.add(personId);
-        return card;
+        const siblingUnit = this.buildUnit(personId, usedUnions);
+        this.measure(siblingUnit);
+        this.place(siblingUnit, nextLeft, link.childTop);
+        nextLeft += siblingUnit.width + LAYOUT.SIB_GAP;
+        siblingUnit.cards.forEach((card) => known.add(card.personId));
+        return siblingUnit.cards[0];
       });
-      rowCursors.set(link.childTop, nextX);
     });
   }
 
