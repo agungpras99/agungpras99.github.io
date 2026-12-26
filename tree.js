@@ -305,6 +305,16 @@ class FamilyTree {
       const mY = link.rowTop + LAYOUT.NODE_H / 2;
       this.hubs.push({ unionId: link.unionId, x: link.cx, y: mY });
     });
+    this.links.forEach((link) => {
+      if (!link.siblingCount) return;
+      this.childToggles.push({
+        unionId: link.unionId,
+        x: link.cx,
+        y: link.childTop - LAYOUT.GEN_GAP / 2,
+        collapsed: this.collapsedUnions.has(link.unionId),
+        count: link.siblingCount
+      });
+    });
   }
 
   hubAt(sx, sy) {
@@ -359,6 +369,21 @@ class FamilyTree {
   attachAncestors() {
     this.links = [];
     const known = new Set(this.cards.map((c) => c.personId));
+    const focusCard = this.cards.find((card) => card.personId === this.focusPersonId);
+    const focusParents = this.family.unions.find((u) => u.children.includes(this.focusPersonId));
+    const allSiblingIds = focusParents
+      ? focusParents.children.filter((id) => id !== this.focusPersonId && this.person(id))
+      : [];
+    const visibleSiblingIds = allSiblingIds.filter((id) => !known.has(id));
+    const siblingIds = focusParents && !this.collapsedUnions.has(focusParents.id)
+      ? visibleSiblingIds
+      : [];
+    const focusRowMinX = focusCard
+      ? Math.min(...this.cards.filter((card) => card.y === focusCard.y).map((card) => card.x))
+      : 0;
+    if (siblingIds.length) {
+      this.shiftLayoutX(siblingIds.length * (LAYOUT.NODE_W + LAYOUT.SIB_GAP));
+    }
     const queue = this.cards.slice();
     while (queue.length) {
       const card = queue.shift();
@@ -391,8 +416,45 @@ class FamilyTree {
         queue.push(sc2);
         parents.push(sc2);
       }
-      this.links.push({ cx, childTop: card.y, rowTop, parents, unionId: pu.id });
+      this.links.push({
+        childId: card.personId,
+        cx,
+        childTop: card.y,
+        rowTop,
+        parents,
+        siblings: [],
+        siblingCount: card.personId === this.focusPersonId && pu.id === (focusParents && focusParents.id)
+          ? visibleSiblingIds.length
+          : 0,
+        unionId: pu.id
+      });
     }
+    if (siblingIds.length) {
+      const link = this.links.find((ancestorLink) => ancestorLink.childId === this.focusPersonId);
+      if (link && link.unionId === focusParents.id) {
+        link.siblings = siblingIds.map((personId, i) => {
+          const card = {
+            personId,
+            x: focusRowMinX - LAYOUT.SIB_GAP - LAYOUT.NODE_W * (i + 1) - LAYOUT.SIB_GAP * i,
+            y: focusCard.y,
+            w: LAYOUT.NODE_W,
+            h: LAYOUT.NODE_H
+          };
+          this.cards.push(card);
+          return card;
+        });
+      }
+    }
+  }
+
+  shiftLayoutX(amount) {
+    this.cards.forEach((card) => { card.x += amount; });
+    this.units.forEach((unit) => {
+      unit.primaryCenterX += amount;
+      unit.marriages.forEach((marriage) => {
+        if (Number.isFinite(marriage.busX)) marriage.busX += amount;
+      });
+    });
   }
 
   setFocus(personId) {
@@ -446,6 +508,8 @@ class FamilyTree {
     this.links.forEach((link) => {
       const [c1, c2] = link.parents;
       const c1cx = c1.x + c1.w / 2;
+      const childCards = [this.cards.find((card) => card.personId === link.childId), ...link.siblings].filter(Boolean);
+      const branchY = link.childTop - LAYOUT.GEN_GAP / 2;
       if (c2) {
         const c2cx = c2.x + c2.w / 2;
         const mY = link.rowTop + LAYOUT.NODE_H / 2;
@@ -470,8 +534,22 @@ class FamilyTree {
         ctx.beginPath();
         ctx.moveTo(c1cx, link.rowTop + LAYOUT.NODE_H);
       }
-      ctx.lineTo(link.cx, link.childTop);
+      ctx.lineTo(link.cx, link.siblingCount ? branchY : link.childTop);
       ctx.stroke();
+      if (!link.siblingCount) return;
+
+      const centers = childCards.map((card) => card.x + card.w / 2);
+      ctx.beginPath();
+      ctx.moveTo(Math.min(...centers), branchY);
+      ctx.lineTo(Math.max(...centers), branchY);
+      ctx.stroke();
+      childCards.forEach((card) => {
+        const centerX = card.x + card.w / 2;
+        ctx.beginPath();
+        ctx.moveTo(centerX, branchY);
+        ctx.lineTo(centerX, card.y);
+        ctx.stroke();
+      });
     });
   }
 
