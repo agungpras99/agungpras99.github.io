@@ -21,7 +21,7 @@ Demo: [family.swatizen.com](https://family.swatizen.com)
   - Hapus anggota dengan konfirmasi; bila anggota adalah bagian dari pasangan, anaknya **tetap menjadi anak pasangan yang tersisa**.
 - **Garis perkawinan kronologis**: kartu pasangan diurutkan dari perkawinan terdahulu hingga terkemudian; garis perkawinan terdahulu digambar paling bawah.
 - **Leluhur otomatis**: orang tua yang ditambahkan digambar di atas kartu anak — pasangan ditampilkan sebagai blok keluarga, orang tua tunggal dengan garis lurus tanpa garis perkawinan.
-- **Tampilkan/sembunyikan anak**: klik tombol `+`/`−` pada garis keluarga untuk membuka atau melipat keturunan dari pasangan/orang tua tersebut.
+- **Tampilkan/sembunyikan anak dan saudara**: klik tombol `+`/`−` pada garis keluarga untuk membuka atau melipat keturunan atau saudara dari setiap tingkat leluhur, termasuk dalam tampilan fokus dan seluruh pohon.
 - **Judul silsilah** yang dapat diubah langsung di bilah atas.
 - **Hover titik hub** pada garis perkawinan menampilkan tahun perkawinan; **klik ganda** untuk mengubah tahun tersebut.
 - **Simpan ke file** (`.tree`) dan **buka file** — portabel antar perangkat.
