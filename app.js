@@ -427,6 +427,7 @@
   }
 
   function eraseTree() {
+    tree.collapsedUnions.clear();
     FAMILY.people = {
       p1: {
         id: "p1",
@@ -460,6 +461,7 @@
     }
     FAMILY.people = data.people;
     FAMILY.unions = data.unions;
+    tree.collapsedUnions.clear();
     FAMILY.rootUnionId = data.rootUnionId || null;
     FAMILY.title = typeof data.title === "string" ? data.title : "";
     ensureRootUnion();

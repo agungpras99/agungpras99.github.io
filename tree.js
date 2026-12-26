@@ -25,8 +25,10 @@ class FamilyTree {
     this.selectedId = null;
     this.hoverId = null;
     this.hubHoverId = null;
+    this.toggleHoverId = null;
     this.searchIds = new Set();
     this.searchActive = false;
+    this.collapsedUnions = new Set();
     this.focusPersonId = this.union(family.rootUnionId).partners[0];
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
     this.pointer = { down: false, moved: false, startX: 0, startY: 0, viewX: 0, viewY: 0 };
@@ -57,6 +59,10 @@ class FamilyTree {
   }
 
   rebuild() {
+    const unionIds = new Set(this.family.unions.map((u) => u.id));
+    this.collapsedUnions.forEach((id) => {
+      if (!unionIds.has(id)) this.collapsedUnions.delete(id);
+    });
     this.root = this.buildUnit(this.focusPersonId, new Set());
     this.relayout();
   }
@@ -75,7 +81,9 @@ class FamilyTree {
         unit.marriages.push({
           unionId: u.id,
           spouseId: null,
-          children: u.children.map((childId) => this.buildUnit(childId, used))
+          hasChildren: u.children.length > 0,
+          childrenCollapsed: this.collapsedUnions.has(u.id),
+          children: this.collapsedUnions.has(u.id) ? [] : u.children.map((childId) => this.buildUnit(childId, used))
         });
         return;
       }
@@ -83,7 +91,11 @@ class FamilyTree {
         unit.marriages.push({
           unionId: u.id,
           spouseId,
-          children: i === 0 ? u.children.map((childId) => this.buildUnit(childId, used)) : []
+          hasChildren: i === 0 && u.children.length > 0,
+          childrenCollapsed: i === 0 && this.collapsedUnions.has(u.id),
+          children: i === 0 && !this.collapsedUnions.has(u.id)
+            ? u.children.map((childId) => this.buildUnit(childId, used))
+            : []
         });
       });
     });
@@ -185,8 +197,10 @@ class FamilyTree {
         m.cardIndex = unit.cards.length;
         addCard(m.spouseId, p + m.spouseRel - LAYOUT.NODE_W / 2);
       }
-      if (m.children.length) {
+      if (m.hasChildren) {
         m.busX = p + m.relBus;
+      }
+      if (m.children.length) {
         let startLeft = m.busX - m.span / 2;
         m.children.forEach((child, i) => {
           this.place(child, startLeft, top + LAYOUT.NODE_H + LAYOUT.GEN_GAP);
@@ -267,10 +281,20 @@ class FamilyTree {
 
   collectHubs() {
     this.hubs = [];
+    this.childToggles = [];
     this.units.forEach((unit) => {
       const centerY = unit.y + LAYOUT.NODE_H / 2;
       const primaryX = unit.primaryCenterX;
       unit.marriages.forEach((m) => {
+        if (m.hasChildren) {
+          this.childToggles.push({
+            unionId: m.unionId,
+            x: m.busX,
+            y: unit.y + LAYOUT.NODE_H + LAYOUT.GEN_GAP / 2,
+            collapsed: this.collapsedUnions.has(m.unionId),
+            count: this.union(m.unionId).children.length
+          });
+        }
         if (!m.spouseId) return;
         const ankY = centerY + (m.lineDy || 0);
         this.hubs.push({ unionId: m.unionId, x: primaryX + m.relBus, y: ankY });
@@ -297,6 +321,18 @@ class FamilyTree {
       }
     });
     return best;
+  }
+
+  childToggleAt(sx, sy) {
+    const p = this.screenToWorld(sx, sy);
+    const radius = 13 / this.view.scale;
+    return this.childToggles.find((toggle) => Math.hypot(p.x - toggle.x, p.y - toggle.y) <= radius) || null;
+  }
+
+  toggleChildren(unionId) {
+    if (this.collapsedUnions.has(unionId)) this.collapsedUnions.delete(unionId);
+    else this.collapsedUnions.add(unionId);
+    this.rebuild();
   }
 
   hubInfo(hub) {
@@ -399,6 +435,7 @@ class FamilyTree {
     ctx.scale(this.view.scale, this.view.scale);
     this.units.forEach((u) => this.drawConnectors(u));
     this.drawAncestors();
+    this.childToggles.forEach((toggle) => this.drawChildToggle(toggle));
     this.cards.forEach((c) => this.drawCard(c));
     ctx.restore();
   }
@@ -471,7 +508,7 @@ class FamilyTree {
     const primaryX = unit.primaryCenterX;
 
     unit.marriages.forEach((m) => {
-      const hasKids = m.children.length > 0;
+      const hasKids = m.hasChildren;
 
       const ankY = centerY + (m.lineDy || 0);
       if (m.spouseId) {
@@ -498,6 +535,8 @@ class FamilyTree {
       ctx.lineTo(m.busX, midY);
       ctx.stroke();
 
+      if (m.childrenCollapsed) return;
+
       const xs = m.children.map((c) => this.anchorX(c));
       if (m.children.length > 1) {
         const minX = Math.min(m.busX, ...xs);
@@ -523,6 +562,31 @@ class FamilyTree {
     ctx.beginPath();
     ctx.arc(x, y, 11 / this.view.scale, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  drawChildToggle(toggle) {
+    const ctx = this.ctx;
+    const radius = 10;
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.strokeStyle = this.toggleHoverId === toggle.unionId ? "#6366f1" : "#c7d2fe";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(toggle.x, toggle.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#4f46e5";
+    ctx.lineWidth = 1.8;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(toggle.x - 4, toggle.y);
+    ctx.lineTo(toggle.x + 4, toggle.y);
+    if (toggle.collapsed) {
+      ctx.moveTo(toggle.x, toggle.y - 4);
+      ctx.lineTo(toggle.x, toggle.y + 4);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   roundRect(ctx, x, y, w, h, r) {
@@ -716,17 +780,41 @@ class FamilyTree {
         const sy = e.clientY - rect.top;
         const card = this.cardAt(sx, sy);
         if (card) {
+          const wasToggleHovered = this.toggleHoverId !== null;
+          this.toggleHoverId = null;
+          canvas.title = "";
           if (this.hubHoverId !== null) {
             this.hubHoverId = null;
             this.onHubHover && this.onHubHover(null);
           }
           const id = card.personId;
-          if (id !== this.hoverId) {
+          if (id !== this.hoverId || wasToggleHovered) {
             this.hoverId = id;
             canvas.style.cursor = "pointer";
             this.draw();
           }
           return;
+        }
+        const toggle = this.childToggleAt(sx, sy);
+        if (toggle) {
+          const wasCardHovered = this.hoverId !== null;
+          this.hoverId = null;
+          if (this.hubHoverId !== null) {
+            this.hubHoverId = null;
+            this.onHubHover && this.onHubHover(null);
+          }
+          if (this.toggleHoverId !== toggle.unionId || wasCardHovered) {
+            this.toggleHoverId = toggle.unionId;
+            this.draw();
+          }
+          canvas.title = (toggle.collapsed ? "Tampilkan " : "Sembunyikan ") + toggle.count + " anak";
+          canvas.style.cursor = "pointer";
+          return;
+        }
+        if (this.toggleHoverId !== null) {
+          this.toggleHoverId = null;
+          canvas.title = "";
+          this.draw();
         }
         const hub = this.hubAt(sx, sy);
         if (hub) {
@@ -760,6 +848,11 @@ class FamilyTree {
         const rect = canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left;
         const sy = e.clientY - rect.top;
+        const toggle = this.childToggleAt(sx, sy);
+        if (toggle) {
+          this.toggleChildren(toggle.unionId);
+          return;
+        }
         const card = this.cardAt(sx, sy);
         if (card) this.onSelect && this.onSelect(card.personId);
         else if (this.hubAt(sx, sy)) {
@@ -769,11 +862,18 @@ class FamilyTree {
     canvas.addEventListener("pointerup", endPointer);
     canvas.addEventListener("pointercancel", () => { this.pointer.down = false; });
     canvas.addEventListener("pointerleave", () => {
+      let needsDraw = false;
       if (this.hubHoverId !== null) {
         this.hubHoverId = null;
         this.onHubHover && this.onHubHover(null);
-        this.draw();
+        needsDraw = true;
       }
+      if (this.toggleHoverId !== null) {
+        this.toggleHoverId = null;
+        canvas.title = "";
+        needsDraw = true;
+      }
+      if (needsDraw) this.draw();
     });
 
     canvas.addEventListener("wheel", (e) => {
