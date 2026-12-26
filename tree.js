@@ -310,7 +310,7 @@ class FamilyTree {
       const mY = link.rowTop + LAYOUT.NODE_H / 2;
       this.hubs.push({ unionId: link.unionId, x: link.cx, y: mY });
     });
-    const ancestorToggleUnions = new Set(this.childToggles.map((toggle) => toggle.unionId));
+    const ancestorToggleUnions = new Set();
     this.links.forEach((link) => {
       if (!link.childIds.length || ancestorToggleUnions.has(link.unionId)) return;
       ancestorToggleUnions.add(link.unionId);
