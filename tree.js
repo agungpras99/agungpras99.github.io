@@ -312,15 +312,15 @@ class FamilyTree {
     });
     const ancestorToggleUnions = new Set();
     this.links.forEach((link) => {
-      if (!link.childIds.length || ancestorToggleUnions.has(link.unionId)) return;
+      if (this.hiddenPeople.has(link.childId) || !link.siblingIds.length || ancestorToggleUnions.has(link.unionId)) return;
       ancestorToggleUnions.add(link.unionId);
       this.childToggles.push({
         unionId: link.unionId,
         x: link.cx,
         y: link.childTop - LAYOUT.GEN_GAP / 2,
         collapsed: this.collapsedUnions.has(link.unionId),
-        count: link.childIds.length,
-        label: "anak"
+        count: link.siblingIds.length,
+        label: "saudara"
       });
     });
   }
@@ -377,8 +377,7 @@ class FamilyTree {
   attachAncestors() {
     this.links = [];
     this.hiddenPeople = new Set();
-    const rootTreePeople = new Set(this.cards.map((card) => card.personId));
-    const ancestorPath = new Set();
+    const ancestorPath = new Set([this.focusPersonId]);
     const ancestryQueue = [this.focusPersonId];
     const visited = new Set();
     while (ancestryQueue.length) {
@@ -450,18 +449,23 @@ class FamilyTree {
         return;
       }
       const union = this.union(link.unionId);
-      const siblingIds = union.children.filter((id) => id !== link.childId && this.person(id));
-      siblingGroups.set(link.unionId, { link, childIds: union.children.filter((id) => this.person(id)), siblingIds });
+      const pathLink = this.links.find((candidate) =>
+        candidate.unionId === link.unionId && ancestorPath.has(candidate.childId)
+      ) || link;
+      const childIds = union.children.filter((id) => this.person(id));
+      const siblingIds = childIds.filter((id) => !ancestorPath.has(id));
+      siblingGroups.set(link.unionId, { link: pathLink, childIds, siblingIds });
       link.childIds = siblingGroups.get(link.unionId).childIds;
-      link.siblingIds = siblingIds;
+      this.links.filter((candidate) => candidate.unionId === link.unionId)
+        .forEach((candidate) => { candidate.siblingIds = siblingIds; });
     });
 
     const usedUnions = new Set(this.units.flatMap((unit) => unit.marriages.map((marriage) => marriage.unionId)));
     this.links.forEach((link) => usedUnions.add(link.unionId));
     let nextLeft = this.cards.reduce((right, card) => Math.max(right, card.x + card.w), -Infinity) + LAYOUT.SIB_GAP;
-    siblingGroups.forEach(({ link, childIds, siblingIds }) => {
+    siblingGroups.forEach(({ link, siblingIds }) => {
       if (this.collapsedUnions.has(link.unionId)) {
-        childIds.forEach((id) => this.collectDescendants(id, this.hiddenPeople));
+        siblingIds.forEach((id) => this.collectDescendants(id, this.hiddenPeople));
         return;
       }
       const siblingCards = [];
@@ -480,7 +484,6 @@ class FamilyTree {
       });
       link.siblingCards = siblingCards;
     });
-    rootTreePeople.forEach((personId) => this.hiddenPeople.delete(personId));
     ancestorPath.forEach((personId) => this.hiddenPeople.delete(personId));
   }
 
@@ -489,6 +492,7 @@ class FamilyTree {
     result.add(personId);
     this.family.unions.forEach((union) => {
       if (!union.partners.includes(personId)) return;
+      union.partners.forEach((partnerId) => result.add(partnerId));
       union.children.forEach((childId) => this.collectDescendants(childId, result));
     });
   }
@@ -549,6 +553,7 @@ class FamilyTree {
       const [c1, c2] = link.parents;
       const c1cx = c1.x + c1.w / 2;
       const childCards = [link.childCard, ...link.siblingCards].filter((card) => !this.hiddenPeople.has(card.personId));
+      if (!childCards.length) return;
       const branchY = link.childTop - LAYOUT.GEN_GAP / 2;
       const collapsed = this.collapsedUnions.has(link.unionId);
       if (c2) {
