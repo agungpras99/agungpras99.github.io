@@ -292,7 +292,8 @@ class FamilyTree {
             x: m.busX,
             y: unit.y + LAYOUT.NODE_H + LAYOUT.GEN_GAP / 2,
             collapsed: this.collapsedUnions.has(m.unionId),
-            count: this.union(m.unionId).children.length
+            count: this.union(m.unionId).children.length,
+            label: "anak"
           });
         }
         if (!m.spouseId) return;
@@ -306,13 +307,14 @@ class FamilyTree {
       this.hubs.push({ unionId: link.unionId, x: link.cx, y: mY });
     });
     this.links.forEach((link) => {
-      if (!link.siblingCount) return;
+      if (!link.siblingIds.length) return;
       this.childToggles.push({
         unionId: link.unionId,
         x: link.cx,
         y: link.childTop - LAYOUT.GEN_GAP / 2,
         collapsed: this.collapsedUnions.has(link.unionId),
-        count: link.siblingCount
+        count: link.siblingIds.length,
+        label: "saudara"
       });
     });
   }
@@ -369,21 +371,6 @@ class FamilyTree {
   attachAncestors() {
     this.links = [];
     const known = new Set(this.cards.map((c) => c.personId));
-    const focusCard = this.cards.find((card) => card.personId === this.focusPersonId);
-    const focusParents = this.family.unions.find((u) => u.children.includes(this.focusPersonId));
-    const allSiblingIds = focusParents
-      ? focusParents.children.filter((id) => id !== this.focusPersonId && this.person(id))
-      : [];
-    const visibleSiblingIds = allSiblingIds.filter((id) => !known.has(id));
-    const siblingIds = focusParents && !this.collapsedUnions.has(focusParents.id)
-      ? visibleSiblingIds
-      : [];
-    const focusRowMinX = focusCard
-      ? Math.min(...this.cards.filter((card) => card.y === focusCard.y).map((card) => card.x))
-      : 0;
-    if (siblingIds.length) {
-      this.shiftLayoutX(siblingIds.length * (LAYOUT.NODE_W + LAYOUT.SIB_GAP));
-    }
     const queue = this.cards.slice();
     while (queue.length) {
       const card = queue.shift();
@@ -417,43 +404,49 @@ class FamilyTree {
         parents.push(sc2);
       }
       this.links.push({
+        childCard: card,
         childId: card.personId,
         cx,
         childTop: card.y,
         rowTop,
         parents,
-        siblings: [],
-        siblingCount: card.personId === this.focusPersonId && pu.id === (focusParents && focusParents.id)
-          ? visibleSiblingIds.length
-          : 0,
+        siblingCards: [],
+        siblingIds: [],
         unionId: pu.id
       });
     }
-    if (siblingIds.length) {
-      const link = this.links.find((ancestorLink) => ancestorLink.childId === this.focusPersonId);
-      if (link && link.unionId === focusParents.id) {
-        link.siblings = siblingIds.map((personId, i) => {
-          const card = {
-            personId,
-            x: focusRowMinX - LAYOUT.SIB_GAP - LAYOUT.NODE_W * (i + 1) - LAYOUT.SIB_GAP * i,
-            y: focusCard.y,
-            w: LAYOUT.NODE_W,
-            h: LAYOUT.NODE_H
-          };
-          this.cards.push(card);
-          return card;
-        });
-      }
-    }
-  }
 
-  shiftLayoutX(amount) {
-    this.cards.forEach((card) => { card.x += amount; });
-    this.units.forEach((unit) => {
-      unit.primaryCenterX += amount;
-      unit.marriages.forEach((marriage) => {
-        if (Number.isFinite(marriage.busX)) marriage.busX += amount;
+    const siblingGroups = new Map();
+    this.links.forEach((link) => {
+      if (siblingGroups.has(link.unionId)) return;
+      const union = this.union(link.unionId);
+      const siblingIds = union.children.filter((id) => id !== link.childId && this.person(id) && !known.has(id));
+      siblingGroups.set(link.unionId, { link, siblingIds });
+      link.siblingIds = siblingIds;
+    });
+
+    const rowCursors = new Map();
+    siblingGroups.forEach(({ link, siblingIds }) => {
+      const siblingRowCards = this.cards.filter((card) => card.y === link.childTop);
+      const rowMinX = Math.min(...siblingRowCards.map((card) => card.x));
+      let nextX = rowCursors.has(link.childTop)
+        ? rowCursors.get(link.childTop)
+        : rowMinX - LAYOUT.SIB_GAP - LAYOUT.NODE_W;
+      if (this.collapsedUnions.has(link.unionId)) return;
+      link.siblingCards = siblingIds.map((personId) => {
+        const card = {
+          personId,
+          x: nextX,
+          y: link.childTop,
+          w: LAYOUT.NODE_W,
+          h: LAYOUT.NODE_H
+        };
+        nextX -= LAYOUT.NODE_W + LAYOUT.SIB_GAP;
+        this.cards.push(card);
+        known.add(personId);
+        return card;
       });
+      rowCursors.set(link.childTop, nextX);
     });
   }
 
@@ -508,7 +501,7 @@ class FamilyTree {
     this.links.forEach((link) => {
       const [c1, c2] = link.parents;
       const c1cx = c1.x + c1.w / 2;
-      const childCards = [this.cards.find((card) => card.personId === link.childId), ...link.siblings].filter(Boolean);
+      const childCards = [link.childCard, ...link.siblingCards];
       const branchY = link.childTop - LAYOUT.GEN_GAP / 2;
       if (c2) {
         const c2cx = c2.x + c2.w / 2;
@@ -534,9 +527,9 @@ class FamilyTree {
         ctx.beginPath();
         ctx.moveTo(c1cx, link.rowTop + LAYOUT.NODE_H);
       }
-      ctx.lineTo(link.cx, link.siblingCount ? branchY : link.childTop);
+      ctx.lineTo(link.cx, link.siblingIds.length ? branchY : link.childTop);
       ctx.stroke();
-      if (!link.siblingCount) return;
+      if (!link.siblingIds.length) return;
 
       const centers = childCards.map((card) => card.x + card.w / 2);
       ctx.beginPath();
@@ -885,7 +878,7 @@ class FamilyTree {
             this.toggleHoverId = toggle.unionId;
             this.draw();
           }
-          canvas.title = (toggle.collapsed ? "Tampilkan " : "Sembunyikan ") + toggle.count + " anak";
+          canvas.title = (toggle.collapsed ? "Tampilkan " : "Sembunyikan ") + toggle.count + " " + toggle.label;
           canvas.style.cursor = "pointer";
           return;
         }
