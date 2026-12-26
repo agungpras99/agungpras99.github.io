@@ -215,6 +215,7 @@ class FamilyTree {
   computeBounds() {
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     this.cards.forEach((c) => {
+      if (this.hiddenPeople.has(c.personId)) return;
       minX = Math.min(minX, c.x);
       minY = Math.min(minY, c.y);
       maxX = Math.max(maxX, c.x + c.w);
@@ -274,6 +275,7 @@ class FamilyTree {
     const p = this.screenToWorld(sx, sy);
     for (let i = this.cards.length - 1; i >= 0; i--) {
       const c = this.cards[i];
+      if (this.hiddenPeople.has(c.personId)) continue;
       if (p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h) return c;
     }
     return null;
@@ -285,6 +287,7 @@ class FamilyTree {
     this.units.forEach((unit) => {
       const centerY = unit.y + LAYOUT.NODE_H / 2;
       const primaryX = unit.primaryCenterX;
+      if (this.hiddenPeople.has(unit.primary)) return;
       unit.marriages.forEach((m) => {
         if (m.hasChildren) {
           this.childToggles.push({
@@ -302,12 +305,16 @@ class FamilyTree {
       });
     });
     this.links.forEach((link) => {
+      if (this.hiddenPeople.has(link.childId)) return;
       if (link.parents.length < 2) return;
       const mY = link.rowTop + LAYOUT.NODE_H / 2;
       this.hubs.push({ unionId: link.unionId, x: link.cx, y: mY });
     });
+    const ancestorToggleUnions = new Set();
     this.links.forEach((link) => {
-      if (!link.siblingIds.length) return;
+      if (this.hiddenPeople.has(link.childId)) return;
+      if (!link.siblingIds.length || ancestorToggleUnions.has(link.unionId)) return;
+      ancestorToggleUnions.add(link.unionId);
       this.childToggles.push({
         unionId: link.unionId,
         x: link.cx,
@@ -370,6 +377,8 @@ class FamilyTree {
 
   attachAncestors() {
     this.links = [];
+    this.hiddenPeople = new Set();
+    const rootTreePeople = new Set(this.cards.map((card) => card.personId));
     const known = new Set(this.cards.map((c) => c.personId));
     const queue = this.cards.slice();
     while (queue.length) {
@@ -418,9 +427,12 @@ class FamilyTree {
 
     const siblingGroups = new Map();
     this.links.forEach((link) => {
-      if (siblingGroups.has(link.unionId)) return;
+      if (siblingGroups.has(link.unionId)) {
+        link.siblingIds = siblingGroups.get(link.unionId).siblingIds;
+        return;
+      }
       const union = this.union(link.unionId);
-      const siblingIds = union.children.filter((id) => id !== link.childId && this.person(id) && !known.has(id));
+      const siblingIds = union.children.filter((id) => id !== link.childId && this.person(id));
       siblingGroups.set(link.unionId, { link, siblingIds });
       link.siblingIds = siblingIds;
     });
@@ -429,15 +441,39 @@ class FamilyTree {
     this.links.forEach((link) => usedUnions.add(link.unionId));
     let nextLeft = this.cards.reduce((right, card) => Math.max(right, card.x + card.w), -Infinity) + LAYOUT.SIB_GAP;
     siblingGroups.forEach(({ link, siblingIds }) => {
-      if (this.collapsedUnions.has(link.unionId)) return;
-      link.siblingCards = siblingIds.map((personId) => {
+      if (this.collapsedUnions.has(link.unionId)) {
+        siblingIds.forEach((id) => this.collectDescendants(id, this.hiddenPeople));
+        return;
+      }
+      const siblingCards = [];
+      siblingIds.forEach((personId) => {
+        const existingCard = this.cards.find((card) => card.personId === personId);
+        if (existingCard) {
+          siblingCards.push(existingCard);
+          return;
+        }
         const siblingUnit = this.buildUnit(personId, usedUnions);
         this.measure(siblingUnit);
         this.place(siblingUnit, nextLeft, link.childTop);
         nextLeft += siblingUnit.width + LAYOUT.SIB_GAP;
         siblingUnit.cards.forEach((card) => known.add(card.personId));
-        return siblingUnit.cards[0];
+        siblingCards.push(siblingUnit.cards[0]);
       });
+      link.siblingCards = siblingCards;
+    });
+    this.links.forEach((link) => {
+      rootTreePeople.add(link.childId);
+      link.parents.forEach((parent) => rootTreePeople.add(parent.personId));
+    });
+    rootTreePeople.forEach((personId) => this.hiddenPeople.delete(personId));
+  }
+
+  collectDescendants(personId, result) {
+    if (result.has(personId)) return;
+    result.add(personId);
+    this.family.unions.forEach((union) => {
+      if (!union.partners.includes(personId)) return;
+      union.children.forEach((childId) => this.collectDescendants(childId, result));
     });
   }
 
@@ -479,10 +515,14 @@ class FamilyTree {
     ctx.save();
     ctx.translate(this.view.x, this.view.y);
     ctx.scale(this.view.scale, this.view.scale);
-    this.units.forEach((u) => this.drawConnectors(u));
+    this.units.forEach((u) => {
+      if (!this.hiddenPeople.has(u.primary)) this.drawConnectors(u);
+    });
     this.drawAncestors();
     this.childToggles.forEach((toggle) => this.drawChildToggle(toggle));
-    this.cards.forEach((c) => this.drawCard(c));
+    this.cards.forEach((c) => {
+      if (!this.hiddenPeople.has(c.personId)) this.drawCard(c);
+    });
     ctx.restore();
   }
 
@@ -490,6 +530,7 @@ class FamilyTree {
     const ctx = this.ctx;
     ctx.lineCap = "round";
     this.links.forEach((link) => {
+      if (this.hiddenPeople.has(link.childId)) return;
       const [c1, c2] = link.parents;
       const c1cx = c1.x + c1.w / 2;
       const childCards = [link.childCard, ...link.siblingCards];
@@ -570,6 +611,7 @@ class FamilyTree {
     const primaryX = unit.primaryCenterX;
 
     unit.marriages.forEach((m) => {
+      const visibleChildren = m.children.filter((child) => !this.hiddenPeople.has(child.primary));
       const hasKids = m.hasChildren;
 
       const ankY = centerY + (m.lineDy || 0);
@@ -597,10 +639,10 @@ class FamilyTree {
       ctx.lineTo(m.busX, midY);
       ctx.stroke();
 
-      if (m.childrenCollapsed) return;
+      if (m.childrenCollapsed || !visibleChildren.length) return;
 
-      const xs = m.children.map((c) => this.anchorX(c));
-      if (m.children.length > 1) {
+      const xs = visibleChildren.map((c) => this.anchorX(c));
+      if (visibleChildren.length > 1) {
         const minX = Math.min(m.busX, ...xs);
         const maxX = Math.max(m.busX, ...xs);
         ctx.beginPath();
@@ -609,7 +651,7 @@ class FamilyTree {
         ctx.stroke();
       }
 
-      m.children.forEach((child, i) => {
+      visibleChildren.forEach((child, i) => {
         ctx.beginPath();
         ctx.moveTo(xs[i], midY);
         ctx.lineTo(xs[i], child.y);
