@@ -312,15 +312,15 @@ class FamilyTree {
     });
     const ancestorToggleUnions = new Set();
     this.links.forEach((link) => {
-      if (this.hiddenPeople.has(link.childId) || !link.siblingIds.length || ancestorToggleUnions.has(link.unionId)) return;
+      if (!link.childIds.length || ancestorToggleUnions.has(link.unionId)) return;
       ancestorToggleUnions.add(link.unionId);
       this.childToggles.push({
         unionId: link.unionId,
         x: link.cx,
         y: link.childTop - LAYOUT.GEN_GAP / 2,
         collapsed: this.collapsedUnions.has(link.unionId),
-        count: link.siblingIds.length,
-        label: "saudara"
+        count: link.childIds.length,
+        label: "anak"
       });
     });
   }
@@ -377,23 +377,6 @@ class FamilyTree {
   attachAncestors() {
     this.links = [];
     this.hiddenPeople = new Set();
-    const ancestorPath = new Set([this.focusPersonId]);
-    const ancestryQueue = [this.focusPersonId];
-    const visited = new Set();
-    while (ancestryQueue.length) {
-      const childId = ancestryQueue.shift();
-      if (visited.has(childId)) continue;
-      visited.add(childId);
-      this.family.unions
-        .filter((union) => union.children.includes(childId))
-        .forEach((union) => {
-          union.partners.forEach((parentId) => {
-            if (ancestorPath.has(parentId)) return;
-            ancestorPath.add(parentId);
-            ancestryQueue.push(parentId);
-          });
-        });
-    }
     const known = new Set(this.cards.map((c) => c.personId));
     const queue = this.cards.slice();
     while (queue.length) {
@@ -449,23 +432,23 @@ class FamilyTree {
         return;
       }
       const union = this.union(link.unionId);
-      const pathLink = this.links.find((candidate) =>
-        candidate.unionId === link.unionId && ancestorPath.has(candidate.childId)
-      ) || link;
       const childIds = union.children.filter((id) => this.person(id));
-      const siblingIds = childIds.filter((id) => !ancestorPath.has(id));
-      siblingGroups.set(link.unionId, { link: pathLink, childIds, siblingIds });
+      const siblingIds = childIds.filter((id) => id !== link.childId);
+      siblingGroups.set(link.unionId, { link, childIds, siblingIds });
       link.childIds = siblingGroups.get(link.unionId).childIds;
       this.links.filter((candidate) => candidate.unionId === link.unionId)
-        .forEach((candidate) => { candidate.siblingIds = siblingIds; });
+        .forEach((candidate) => {
+          candidate.childIds = childIds;
+          candidate.siblingIds = siblingIds;
+        });
     });
 
     const usedUnions = new Set(this.units.flatMap((unit) => unit.marriages.map((marriage) => marriage.unionId)));
     this.links.forEach((link) => usedUnions.add(link.unionId));
     let nextLeft = this.cards.reduce((right, card) => Math.max(right, card.x + card.w), -Infinity) + LAYOUT.SIB_GAP;
-    siblingGroups.forEach(({ link, siblingIds }) => {
+    siblingGroups.forEach(({ link, childIds, siblingIds }) => {
       if (this.collapsedUnions.has(link.unionId)) {
-        siblingIds.forEach((id) => this.collectDescendants(id, this.hiddenPeople));
+        childIds.forEach((id) => this.collectDescendants(id, this.hiddenPeople));
         return;
       }
       const siblingCards = [];
@@ -484,7 +467,6 @@ class FamilyTree {
       });
       link.siblingCards = siblingCards;
     });
-    ancestorPath.forEach((personId) => this.hiddenPeople.delete(personId));
   }
 
   collectDescendants(personId, result) {
@@ -551,9 +533,9 @@ class FamilyTree {
     ctx.lineCap = "round";
     this.links.forEach((link) => {
       const [c1, c2] = link.parents;
+      if (link.parents.every((parent) => this.hiddenPeople.has(parent.personId))) return;
       const c1cx = c1.x + c1.w / 2;
       const childCards = [link.childCard, ...link.siblingCards].filter((card) => !this.hiddenPeople.has(card.personId));
-      if (!childCards.length) return;
       const branchY = link.childTop - LAYOUT.GEN_GAP / 2;
       const collapsed = this.collapsedUnions.has(link.unionId);
       if (c2) {
